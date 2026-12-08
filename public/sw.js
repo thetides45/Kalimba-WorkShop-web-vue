@@ -37,8 +37,17 @@
    · v6 → v7（2026-11-08）：内核加了「本地草稿自动保存」，composer.html 随之重新生成。
    · v7 → v8（2026-11-08）：自动保存改挂到 draw()（原来只挂了几个入口，改 BPM 不会存），产物重新生成。
    · v8 → v9（2026-11-09）：内核把 beforeunload 改成「被 iframe 承载时不拦截」，并导出 __kalimbaMarkSaved
-     供只读预览重置基准；composer.html 随之重新生成。 */
-const VERSION = 'kalimba-pwa-vue-v9'
+     供只读预览重置基准；composer.html 随之重新生成。
+   · v9 → v10（2026-11-23）：内核加了三件事，composer.html 随之重新生成 ——
+     ① 左侧栏可拖宽 / 收成竖排 rail（宽度与收起态记 localStorage）；
+     ② 谱面居中（纸宽仍固定），悬浮音位轴改两层结构、跟着一起居中；
+     ③ 侧栏滚动条与拖拽条分家（滚动交给内层 .leftBody）；
+   · v10 → v11（2026-11-30）：MusicXML 导入的 accept 补了 `.musicxml`（原来只写 .xml/.mxl，
+     文件对话框会把 .musicxml 直接过滤掉）；说明文字同步提到 Audiveris，composer.html 重新生成；
+   · v11 → v12（2026-12-08）：内核加了播放音量（默认 65%，0–100 走平方曲线，低端才有可用档位）、
+     OMR 深链导入（?json=<url>，覆盖前自动导出备份）、侧栏 rail 精简为两项、展开宽度固定 400px；
+     composer.html 重新生成。 */
+const VERSION = 'kalimba-pwa-vue-v12'
 
 /* 预缓存「应用壳 + 制谱器 + 图标」。
    ★ 2026-10-15：**把 composer.html 加了进来**。v2 时是刻意不含的（当时的理由：280KB、

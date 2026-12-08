@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>卡林巴转谱工坊 · 简谱 → 拇指琴专用谱</title>
+<title>卡林巴转谱工坊 · 简谱/五线谱 → 拇指琴</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#5D4432">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
@@ -60,6 +60,16 @@ h1,h2,h3,p,ul{margin:0}
      用户要求「按钮宽度不变」，不锁的话「导出」只有 54px、整排会往左缩近 30px。
    ⚠️ 82 是**按当前字体栈量出来的**，改字体 / 改字号后要重量（别当成设计常量）。 */
 .actions #btnExport, .actions #btnJson{min-width:82px}
+/* 播放音量：图标 + 滑块 + 百分比，放在工具栏最左（复位之前）。
+   不画胶囊边框 —— 用户 2026-12-08 要求"去掉显式边框"：它旁边就是白底描边的按钮，
+   再套一层同样的壳会显得控件比功能重。留白与间距自己撑开即可。
+   滑块给到 96px —— 用户要把音量调到很低（系统音量 5% 都嫌响），行程太短会调不准。 */
+.vol{display:inline-flex; align-items:center; gap:6px; padding:0 2px}
+.vol-ic{display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px;
+  border:0; background:none; padding:0; color:var(--ink2); cursor:pointer}
+.vol-ic:hover{color:var(--accent)}
+.vol input[type=range]{width:96px; accent-color:var(--accent); cursor:pointer}
+.vol-txt{font-size:11px; color:var(--ink3); min-width:32px; text-align:right; font-variant-numeric:tabular-nums}
 
 /* 导出格式弹窗（同一个合并动作）：应用里原本没有模态，这是第一个 —— 样式贴着既有的卡片语言走 */
 .dlgMask{position:fixed; inset:0; background:rgba(27,27,25,.34); display:grid; place-items:center; z-index:60}
@@ -102,9 +112,73 @@ h1,h2,h3,p,ul{margin:0}
 .main{display:flex; align-items:flex-start; gap:0; min-height:calc(100vh - 66px)}
 .panel{background:var(--panel)}
 .left{
-  width:392px; flex:none; border-right:1px solid var(--line); padding:18px;
-  position:sticky; top:66px; max-height:calc(100vh - 66px); overflow:auto;
+  /* ★ 2026-11-23：宽度改为可调（拖右边缘的 gutter），并支持收起成竖排 rail。
+     变量缺省 392px = 原固定宽度 —— 没拖过、没收起过的人看到的和以前完全一样。
+     ★ 滚动改由内层 .leftBody 承担（见下）：外层不再滚，滚动条才能落在右侧留白里，
+       不会和最外缘 right:0 的拖拽条抢同一块 9px（之前拖拽条把滚动条盖掉了大半）。 */
+  display:flex; flex-direction:column;
+  width:var(--left-w, 392px); flex:none; border-right:1px solid var(--line);
+  position:sticky; top:66px; max-height:calc(100vh - 66px); overflow:hidden;
 }
+/* 滚动容器：右缘内缩 18px ⇒ 滚动条落在"右侧留白"里（约距外缘 18px），
+   既不压内容，也和拖拽条之间留出空隙。
+   ⚠️ min-height:0 是滚动生效的关键：flex 子项默认 min-height:auto，
+      不加的话它会撑到内容高度、永远不出滚动条。 */
+.leftBody{
+  flex:1 1 auto; min-height:0;
+  overflow:auto; box-sizing:border-box;
+  padding:18px; margin-right:18px;
+}
+/* 收起态：只剩一条 56px 的竖排条（照 LeetCode 的 rail 做的）。
+   高度写死成视口高 —— 内容全隐藏后高度会塌，rail 就撑不满一整列了。 */
+.left.collapsed{
+  width:56px; padding:0; overflow:hidden;
+  height:calc(100vh - 66px); min-height:360px;
+}
+.left.collapsed .leftBody{ display:none }
+/* 收起态**保留**拖拽条（2026-11-23）：抓 56px 边界往右拖 = 把侧栏拉出来。
+   原来这里 display:none，收起后只能点 rail 的 » 展开，鼠标用户会觉得「拉不出来」。 */
+/* 拖动条：贴在侧栏右内边缘的 7px 透明命中区，中间 2px 竖线只在 hover / 拖动时显形。
+   放在 .left **内部**而不是 .main 里，是为了让它跟着 sticky 一起走 ——
+   放到外面的话，页面滚动时它不会跟着侧栏，手感就断了。 */
+.gutter{
+  position:absolute; top:0; right:0; width:9px; height:100%;
+  cursor:col-resize; z-index:5; background:transparent;
+  touch-action:none;               /* 触控板/触摸屏上别让浏览器把它当滚动手势 */
+}
+.gutter::after{
+  content:''; position:absolute; top:0; right:4px; width:2px; height:100%;
+  background:transparent; transition:background-color .15s;
+}
+.gutter:hover::after,
+body.col-resizing .gutter::after{ background:#9fc9bd }
+/* 拖动时全局禁选：否则拖过谱面会把文字选成蓝色一片 */
+body.col-resizing{ user-select:none; cursor:col-resize }
+body.col-resizing iframe{ pointer-events:none }
+/* 收起后的竖排条 */
+.leftRail{ display:none }
+.left.collapsed .leftRail{
+  display:flex; flex-direction:column; align-items:center; gap:6px;
+  height:100%; padding:10px 0 12px; box-sizing:border-box;
+}
+.railTitle{
+  writing-mode:vertical-rl; text-orientation:upright;
+  font-size:12px; font-weight:600; letter-spacing:3px; color:var(--ink3);
+  margin:2px 0 4px; user-select:none;
+}
+.railBtn{
+  writing-mode:vertical-rl; text-orientation:upright;
+  font-size:13px; color:var(--ink2); background:none; border:0; cursor:pointer;
+  padding:7px 4px; border-radius:6px; letter-spacing:1px;
+  transition:color .15s,background-color .15s;
+}
+.railBtn:hover{ color:var(--accent); background:#eaf4f0 }
+.railExpand{
+  margin-top:auto; width:30px; height:30px; border-radius:8px;
+  border:1px solid var(--line2); background:#fff; color:var(--ink2);
+  cursor:pointer; font-size:15px; line-height:1; padding:0;
+}
+.railExpand:hover{ border-color:#9fc9bd; color:var(--accent) }
 .right{flex:1; min-width:0; padding:18px 22px 60px}
 
 /* ---------- 表单 ---------- */
@@ -189,6 +263,11 @@ details.spec.spec-sub{border:1px dashed var(--line); background:transparent; mar
   height:100%; overflow:auto; max-height:calc(100vh - 209px);
 }
 .stage.edit-mode{border-color:#bcd9d1; box-shadow:inset 0 0 0 1px #e4f1ec}
+/* ★ 2026-11-23 谱面居中：纸宽是固定的（17 键 670 / 21 键 703，见下面 .pg 的说明），
+   侧栏能被拖窄或收起之后，容器往往比纸宽得多 —— 不居中的话右边会拖出一大片空白。
+   用 margin:auto 而不是 flex 居中：容器**比纸窄**时 auto 外边距不会变成负值，
+   纸仍然可以横向滚动；flex 居中会把左边溢出部分裁掉、滚不回去。 */
+#svgHost{ width:max-content; margin:0 auto }
 #svgHost svg{display:block}
 /* 分页视图：一页 = 一个 .pg 块（内含本页整张 SVG），页与页之间靠外边距隔开。
    打印时由 @media print 换成强制分页 —— 绝不能让浏览器去切「一整张超长图」，
@@ -201,8 +280,21 @@ details.spec.spec-sub{border:1px dashed var(--line); background:transparent; mar
 /* 悬浮音位轴：钉在预览区底部，滚到哪儿都能看见音名。
    左右不留 padding、不用边框（改用 box-shadow 描边），才能和谱面的轨道列严格对齐。 */
 #axisBar{
-  position:sticky; bottom:5px; z-index:6; width:max-content; display:none;
-  margin-top:8px; padding:5px 0 4px; border-radius:10px;
+  position:sticky; bottom:5px; z-index:6; display:none;
+  /* ★ 2026-11-23：分两层。
+     外层（本元素）= **整张纸宽**，只负责「与谱面同基准、靠 auto 外边距一起居中」，
+     自身不带任何视觉；壳在 .axisShell 上，宽度只包住轨道列 ——
+     这样对齐靠外层（纸宽基准），观感还是原来那条紧凑的窄胶囊。 */
+  margin:8px auto 0;
+  pointer-events:none;          /* 外层只是对齐用的透明容器，点击穿透到谱面；命中交给壳 */
+}
+#axisBar.on{display:block}
+#axisBar svg{display:block}
+/* 视觉壳：圆角 + 半透明底 + 细描边 + 投影，宽度 = 轨道列 + 两侧 PAD（由 JS 用 marginLeft 推到位） */
+.axisShell{
+  width:max-content;
+  pointer-events:auto;          /* 只有壳本身响应点击（点某一列试听） */
+  padding:5px 0 4px; border-radius:10px;
   background:rgba(255,255,255,.92);
   backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px);
   box-shadow:0 0 0 1px #e8e7e2, 0 8px 18px rgba(27,27,25,.08);
@@ -210,8 +302,11 @@ details.spec.spec-sub{border:1px dashed var(--line); background:transparent; mar
 }
 #axisBar.on{display:block}
 #axisBar svg{display:block}
-/* 点选编辑时让开鼠标，别把「在底部几行点格子」抢成试听 */
-.stage.edit-mode #axisBar{pointer-events:none}
+/* 点选编辑时让开鼠标，别把「在底部几行点格子」抢成试听。
+   ⚠️ 2026-11-23 轴条改成两层后，这里必须**连壳一起禁** ——
+      pointer-events:none 只作用在外层，壳自己声明了 auto，不禁壳等于没禁。 */
+.stage.edit-mode #axisBar,
+.stage.edit-mode .axisShell{pointer-events:none}
 
 /* ---------- 竖向播放进度条（用户 2026-09-17 定稿）----------
    位置：**贴着滚动条左边**、浮在谱面之上 —— 既不占谱面位置，也不随谱面滚走，
@@ -372,12 +467,21 @@ details.spec.spec-sub{border:1px dashed var(--line); background:transparent; mar
     <div class="logo">🛠️</div>
     <div>
       <h1>卡林巴转谱工坊</h1>
-      <p>简谱 → 拇指琴专用谱 · 17 键 / 21 键 · 可点选、可试听</p>
+      <p>简谱/五线谱 → 拇指琴 · 17 键 / 21 键 · 可点选、可试听</p>
     </div>
   </div>
   <div class="actions">
     <!-- ★ 由 tools/sync_composer.js 注入，别手改本文件（下次同步会覆盖） -->
     <a class="btn back-site" id="backSite" href="/" target="_top" title="回到拇指琴谷首页">← 回拇指琴谷</a>
+    <!-- 播放音量（2026-12-08）：放在复位左边，用户指定位置。
+         ⚠️ 只改本工具的 MASTER 增益，不动系统音量；默认 50%（见音频模块的 volGain 说明）。 -->
+    <div class="vol" id="volWrap" title="播放音量：只影响本工具，不是系统音量">
+      <button class="vol-ic" id="btnVol" type="button" aria-label="静音或恢复音量">
+        <svg id="volIcon" viewBox="0 0 1024 1024" width="16" height="16" aria-hidden="true"><path fill="currentColor" d=""></path></svg>
+      </button>
+      <input type="range" id="volIn" min="0" max="100" step="1" value="65" aria-label="播放音量">
+      <span class="vol-txt" id="volTxt">65%</span>
+    </div>
     <button class="btn icon" id="btnReset" title="复位：进度回到曲谱开头" aria-label="复位到开头"><svg viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M838.016 596.48a21.333333 21.333333 0 0 1 15.018667 26.154667 352.725333 352.725333 0 0 1-340.010667 259.84c-123.818667 0-236.629333-65.792-299.690667-167.637334v146.304a21.333333 21.333333 0 1 1-42.666666 0v-240.128a21.333333 21.333333 0 0 1 21.333333-21.333333c0.981333 0 1.834667 0.426667 2.730667 0.554667a20.906667 20.906667 0 0 1 20.565333 15.189333c37.674667 132.096 160.085333 224.384 297.728 224.384 139.52 0 262.4-93.866667 298.837333-228.309333a21.333333 21.333333 0 0 1 26.154667-15.018667z m-647.253333-144.042667a21.333333 21.333333 0 0 1-14.037334-26.709333 350.506667 350.506667 0 0 1 336.298667-247.210667 349.866667 349.866667 0 0 1 295.722667 162.090667V192a21.333333 21.333333 0 1 1 42.666666 0v240.042667c0 11.818667-9.514667 21.333333-21.333333 21.333333-0.853333 0-1.578667-0.384-2.432-0.469333-1.152-0.085333-2.133333-0.426667-3.285333-0.682667-1.109333-0.298667-2.218667-0.469333-3.242667-0.938667a21.077333 21.077333 0 0 1-12.586667-13.226666 308.224 308.224 0 0 0-295.509333-216.874667 308.010667 308.010667 0 0 0-295.552 217.216 21.333333 21.333333 0 0 1-26.709333 14.037333z"/></svg></button>
     <button class="btn primary" id="btnPlay">▶ 播放</button>
     <button class="btn" id="btnStop">■ 停止</button>
@@ -389,8 +493,17 @@ details.spec.spec-sub{border:1px dashed var(--line); background:transparent; mar
 </header>
 
 <main class="main">
-  <aside class="panel left">
-    <div class="group row2">
+  <aside class="panel left" id="leftPanel">
+    <!-- 收起态：竖排 rail（照 LeetCode 的窄条做的）。点任意一项 = 展开并滚到对应分组，
+         所以它不只是个"展开按钮"，收起状态下依然能直接跳到想改的地方。 -->
+    <div class="leftRail" id="leftRail">
+      <span class="railTitle">转谱工作台</span>
+      <button class="railBtn" type="button" data-jump="groupTuning">琴型调号</button>
+      <button class="railBtn" type="button" data-jump="foldJson">导入</button>
+      <button class="railExpand" id="btnLeftExpand" type="button" title="展开侧栏" aria-label="展开侧栏">»</button>
+    </div>
+    <div class="leftBody" id="leftBody">
+    <div class="group row2" id="groupTuning">
       <div>
         <label for="tuningSel">琴型（音位表）</label>
         <select id="tuningSel">
@@ -498,17 +611,24 @@ details.spec.spec-sub{border:1px dashed var(--line); background:transparent; mar
       <details class="spec" id="foldXml">
         <summary>MusicXML 导入</summary>
         <div class="body">
-          <p class="tiny">把 MuseScore / Guitar Pro 等导出的谱导入，按实际音高映射到琴键；超出音域的琴键点「⤢ 移调」调整。支持 .xml 与压缩的 .mxl，自动识别 UTF-8 / UTF-16 / GBK 编码。</p>
+          <p class="tiny">把 MuseScore / Guitar Pro / Audiveris 等导出的谱导入，按实际音高映射到琴键；超出音域的琴键点「⤢ 移调」调整。支持 .xml / .musicxml 与压缩的 .mxl，自动识别 UTF-8 / UTF-16 / GBK 编码。</p>
           <label class="tog" style="margin-top:10px"><input type="checkbox" id="xmlMain" checked> 仅保留主旋律</label>
           <div class="row3" style="margin-top:8px">
             <button class="btn" id="btnXmlFile">⤓ 选择文件</button>
             <button class="btn" id="btnXmlSample">载入示例</button>
           </div>
-          <input type="file" id="xmlFile" accept=".xml,.mxl,application/xml" style="display:none">
+          <!-- ★ 2026-11-30：accept 补了 .musicxml。
+               少了它，文件对话框会把 .musicxml 直接过滤掉（用户只能切「所有文件」才看得见），
+               但解析本身从来就支持 —— 它走的就是普通 XML 文本那条路。
+               另外若将来加新后缀，记得同步改这行与上一段说明文字。 -->
+          <input type="file" id="xmlFile" accept=".xml,.musicxml,.mxl,application/xml,text/xml" style="display:none">
           <p class="tiny" id="xmlMsg" style="margin-top:8px"></p>
         </div>
       </details>
     </div>
+    </div><!-- /leftBody -->
+    <div class="gutter" id="leftGutter" role="separator" aria-orientation="vertical"
+         title="拖动调整侧栏宽度 · 双击收起"></div>
   </aside>
 
   <section class="panel right">
@@ -831,9 +951,18 @@ function setPagedLayoutFlag(v){ pagedLayout = v; }
 function renderAxisBar(paged){
   const bar = $('axisBar');
   if(!bar) return;
-  if(paged || !ST.grid || !ST.tuning){ bar.classList.remove('on'); bar.innerHTML = ''; return; }
-  bar.innerHTML = axisBarSvg(ST.tuning, ST.grid.usedCols, ST.st.optMark);
-  bar.style.marginLeft = AXIS_BAR_OFFSET() + 'px';   // 把裁过的轴条推回与轨道列对齐的位置
+  if(paged || !ST.grid || !ST.tuning){
+    bar.classList.remove('on'); bar.innerHTML = ''; bar.style.width = ''; return;
+  }
+  const t = ST.tuning;
+  /* 两层结构（2026-11-23）：
+     外层 #axisBar → 宽度 = 整张纸宽，靠 CSS 的 margin:auto 与谱面**同一个基准**居中；
+     内层 .axisShell → 窄条外壳（圆角/底色/投影），用 marginLeft 推到轨道列的位置。
+     这样谱面居中、侧栏收放都不会让轴条错位，同时观感还是原来那条紧凑的胶囊。 */
+  bar.innerHTML = '<div class="axisShell">' + axisBarSvg(t, ST.grid.usedCols, ST.st.optMark) + '</div>';
+  bar.style.width = (RD.LEFT + RD.RIGHT + t.len * CW(t.len)) + 'px';
+  const shell = bar.firstElementChild;
+  if(shell) shell.style.marginLeft = AXIS_BAR_OFFSET() + 'px';
   bar.classList.add('on');
 }
 
@@ -2947,12 +3076,19 @@ function drawAxisBarTracks(t, x0, y0, colW, usedCols, shade){
    SVG 内部仍用谱面的 x0 / colW 坐标，再靠 marginLeft 把它推回原位 → 列严格对齐。 */
 function axisBarSvg(t, usedCols, shade){
   const colW = CW(t.len), x0 = RD.LEFT;
+  /* 窄条版：viewBox 从轨道列左边再退 PAD 起，宽度 = 轨道列 + 两侧 PAD。
+     ★ 2026-11-23 的演进：先改成了「整纸宽」，对齐是对的，但**胶囊背景跟着拉宽**，
+       看着比原来笨重。最终方案是分两层 ——
+       外层 #axisBar 取纸宽（对齐基准，靠 margin:auto 与谱面一起居中），
+       内层 .axisShell 保持这个窄条（视觉壳），用 marginLeft = AXIS_BAR_OFFSET 推到位。
+       于是「对齐」和「观感」各归各的，互不牵制。 */
   const vx = x0 - AXIS_BAR_PAD, vw = t.len * colW + AXIS_BAR_PAD * 2;
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' 0 ' + vw + ' ' + AXIS_BAR_H +
          '" width="' + vw + '" height="' + AXIS_BAR_H + '">' + SVG_STYLE +
          ln(x0, 2, x0 + t.len * colW, 2, '#eeede8', 1) +
          drawAxisBarTracks(t, x0, 13, colW, usedCols, shade) + '</svg>';
 }
+/* 把窄条推到「与轨道列对齐」位置所需的左边距（相对纸的左边缘） */
 const AXIS_BAR_OFFSET = () => RD.LEFT - AXIS_BAR_PAD;
 
 /* ─────────────── 本模块对外出口 ─────────────── */
@@ -3131,6 +3267,50 @@ function bindEditor(){
    6. 试听：卡林巴音色合成 + 播放时逐行高亮跟随
    ===================================================================== */
 let AC = null, MASTER = null, rafId = 0, playing = false, hlRow = -1, hlBox = null;
+
+/* ---------- 播放音量（2026-12-08 用户要求）----------
+   起因：用户反馈「系统音量调到 5% 仍然震耳，得 3% 才勉强能听」——
+   说明原先的满增益（1.0）对这套音色整体偏响，而**线性百分比在低端没有分辨率**：
+   1% 和 5% 映射出来的增益几乎听不出差别，用户想在低端细调也调不动。
+   所以 0–100 用**平方曲线**映射到增益：50% → 0.25（约 −12 dB），低端才有可用档位。
+   默认 50%，存 localStorage —— 这是「耳朵的偏好」，刷新后应该还在。
+
+   ⚠️ 只驱动 MASTER（本工具的主增益），不涉及系统音量。
+   ⚠️ 离线试听探针走自己的 destination（见 pluck 的注释），不经过 MASTER，
+      所以把默认增益从 1.0 改成 0.25 不会影响音频比对基线。 */
+const VOL_KEY = 'kalimba.volume', VOL_DEFAULT = 65;
+let VOL = VOL_DEFAULT, VOL_LAST = VOL_DEFAULT;
+const VOL_PATH_ON = 'M469.333333 106.666667v810.666666a21.333333 21.333333 0 0 1-36.42 15.086667L225.833333 725.333333H53.333333a53.393333 53.393333 0 0 1-53.333333-53.333333V352a53.393333 53.393333 0 0 1 53.333333-53.333333h172.5l207.08-207.086667A21.333333 21.333333 0 0 1 469.333333 106.666667z m146.793334 296.2a21.333333 21.333333 0 0 0-3.526667 29.96 127.366667 127.366667 0 0 1 0 158.346666 21.333333 21.333333 0 0 0 33.493333 26.433334 170.733333 170.733333 0 0 0 0-211.213334 21.333333 21.333333 0 0 0-29.966666-3.526666z m212.213333-19.3A339.393333 339.393333 0 0 0 753.333333 270.666667a346.585333 346.585333 0 0 0-22.046666-20.213334 21.333333 21.333333 0 1 0-27.446667 32.666667c6.666667 5.586667 13.146667 11.553333 19.333333 17.726667C779.6 357.22 810.666667 432.22 810.666667 512s-31.066667 154.78-87.48 211.186667c-6.173333 6.173333-12.666667 12.14-19.333334 17.726666a21.333333 21.333333 0 1 0 27.446667 32.666667 346.585333 346.585333 0 0 0 22.046667-20.213333 341.706667 341.706667 0 0 0 74.98-369.793334z';
+const VOL_PATH_OFF = 'M469.333333 106.666667v810.666666a21.333333 21.333333 0 0 1-36.42 15.086667L225.833333 725.333333H53.333333a53.393333 53.393333 0 0 1-53.333333-53.333333V352a53.393333 53.393333 0 0 1 53.333333-53.333333h172.5l207.08-207.086667A21.333333 21.333333 0 0 1 469.333333 106.666667z m548.42 612.42a21.333333 21.333333 0 0 0 0-30.173334L840.833333 512l176.92-176.913333a21.333333 21.333333 0 1 0-30.173333-30.173334L810.666667 481.833333 633.753333 304.913333a21.333333 21.333333 0 0 0-30.173333 30.173334L780.5 512l-176.92 176.913333a21.333333 21.333333 0 0 0 30.173333 30.173334L810.666667 542.166667l176.913333 176.92a21.333333 21.333333 0 0 0 30.173333 0z';
+
+function volGain(p){ p = Math.max(0, Math.min(100, p)); return (p / 100) * (p / 100); }
+function volLoad(){
+  try{ const v = parseInt(localStorage.getItem(VOL_KEY), 10); if(isFinite(v)) VOL = Math.max(0, Math.min(100, v)); }
+  catch(e){}
+  if(VOL > 0) VOL_LAST = VOL;
+}
+function volSave(){ try{ localStorage.setItem(VOL_KEY, String(VOL)); }catch(e){} }
+/* smooth = 播放中改音量：直接赋 value 会产生咔哒声，用 setTargetAtTime 走一个 15ms 的斜坡 */
+function volApply(smooth){
+  if(!MASTER || !AC) return;
+  const g = volGain(VOL);
+  if(smooth && AC.currentTime > 0) MASTER.gain.setTargetAtTime(g, AC.currentTime, 0.015);
+  else MASTER.gain.value = g;
+}
+function volSyncUI(){
+  const el = $('volIn'), tx = $('volTxt'), ic = $('volIcon'), btn = $('btnVol');
+  if(!el) return;
+  el.value = String(VOL);
+  if(tx) tx.textContent = VOL + '%';
+  if(ic) ic.firstChild.setAttribute('d', VOL > 0 ? VOL_PATH_ON : VOL_PATH_OFF);
+  if(btn) btn.title = VOL > 0 ? '静音（当前 ' + VOL + '%）' : '恢复音量（上次 ' + VOL_LAST + '%）';
+}
+function volSet(p, smooth){
+  VOL = Math.max(0, Math.min(100, Math.round(p) || 0));
+  if(VOL > 0) VOL_LAST = VOL;
+  volApply(smooth); volSave(); volSyncUI();
+}
+function volToggle(){ volSet(VOL > 0 ? 0 : (VOL_LAST || VOL_DEFAULT), true); }
 let schedTimer = 0, schedRow = 0, schedCtx = null;   // 滑窗调度：定时器 / 行游标 / 本次播放上下文
 const SCHED_LOOKAHEAD = 2.5;              // 只提前 2.5s 把音排进音频图（见 schedPump）
 let starting = false;                     // 播放前的「预滚动」进行中（兼作可取消标志）
@@ -3625,7 +3805,8 @@ function startPlayback(grid, cues, rowSec, total, from){
      6 音和弦 0.71（全部削波样本 0）—— 离 1.0 还有余量，安全阀本来就不介入。
      若将来真要过载保护，请用「按同时音数分级降增益」这类**确定性、无延迟**的手段，
      别再挂压缩器：它的前视延迟与膝点会让播放与试听的音对不上。 */
-  MASTER = ac.createGain(); MASTER.gain.value = 1;
+  /* 初始增益按保存的音量算（volGain 的平方曲线），不是满增益 */
+  MASTER = ac.createGain(); MASTER.gain.value = volGain(VOL);
   MASTER.connect(ac.destination);
   const LEAD = START_LEAD;
   /* t0 = 曲谱第 0 秒对应的音频时刻。减掉 from 相当于「把整条曲谱往前卷 from 秒」，
@@ -4311,6 +4492,13 @@ var KAL_SNAP = null;
       **保存失败绝不能影响制谱本身** —— 这是锦上添花的功能，不能变成新的失败点。
    ===================================================================== */
 var DRAFT_KEY = 'kalimba_tab_draft_v1';
+/* 开机那一刻是否已有草稿（深链导入据此提示「覆盖了草稿」）。
+   ⚠️ 必须在这里取快照：init 里的草稿恢复读完就会 removeItem（见 3378 行），
+      等 tryDeepLinkImport 执行时再读，永远是 null ⇒ 提示永远不出现。 */
+var HAD_DRAFT_AT_BOOT = (function(){
+  try{ var d = localStorage.getItem(DRAFT_KEY); return !!(d && d.length > 2); }
+  catch(e){ return false; }
+})();
 var DRAFT_MS  = 1200;
 var draftTimer = null;
 
@@ -4386,10 +4574,11 @@ window.__kalimbaHasUnsaved = function(){ return kalHasUnsaved(); };
    ⚠️ 站内制谱页（ComposerView）**不要**调它 —— 那里就是编辑态，基准必须留在「上次保存」那一刻。 */
 window.__kalimbaMarkSaved = function(){ kalMarkSaved(); };
 
-function exportJson(){
-  if(!ST.grid) return;
+/* 组装导出用的 JSON（不落盘、不清草稿）。
+   拆出来是因为「深链导入前自动备份」要用同一份数据，但**不能**带 exportJson 的收尾副作用。 */
+function jsonPayload(){
   const g = ST.grid, t = ST.tuning, opt = exportOpts();
-  const data = {
+  return {
     format: 'kalimba-tab', version: 1,
     exportedAt: new Date().toISOString(),
     title: g.meta.title,
@@ -4418,13 +4607,30 @@ function exportJson(){
     })),
     source: $('src').value
   };
-  const name = baseName() + '.json';
-  dl(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}), name);
+}
+
+/** 下载一份 JSON。nameSuffix 用于「-备份」这类区分，正常导出传空。 */
+function exportJson(nameSuffix){
+  if(!ST.grid) return;
+  const name = baseName() + (nameSuffix || '') + '.json';
+  dl(new Blob([JSON.stringify(jsonPayload(), null, 2)], {type:'application/json'}), name);
   noteExported('JSON（' + name + '）');
   /* 导出 = 这份内容已经落到磁盘 ⇒ 更新基准，关页面时不再提示；草稿也一并清掉
      （它存在的意义就是"还没存到文件里的东西"，既然存了就没用了） */
   kalMarkSaved();
   draftClear();
+}
+
+/** 深链导入前的自动备份：导出成「曲名-备份.json」，但**不清草稿**。
+    ⚠️ 不清草稿是有意的：自动下载可能被浏览器当成"无用户手势"拦掉，
+       那样草稿就是唯一的一份，清掉等于两头落空。 */
+function backupBeforeImport(){
+  if(!ST.grid) return '';
+  const name = baseName() + '-备份.json';
+  try{
+    dl(new Blob([JSON.stringify(jsonPayload(), null, 2)], {type:'application/json'}), name);
+    return name;
+  }catch(e){ return ''; }
 }
 
 /* ---------- JSON 导入：与顶栏「导出 json」构成闭环（2026-10-16） ----------
@@ -4472,6 +4678,70 @@ function importJsonText(text, name){
   const n = Array.isArray(data.rows) ? data.rows.length : null;
   jsonNote('已导入' + (name ? '：' + name : '') + '（' + (data.title || '未命名') + '）'
            + (n !== null ? ' · 原文件 ' + n + ' 行网格' : ''), false);
+}
+
+/* =====================================================================
+   OMR 深链导入：?json=<url>（2026-12-08，对接 kalimba-omr）
+   ---------------------------------------------------------------------
+   目的：把「下载 → 制谱器里选文件」两次点击压成一次 —— OMR 页点「导入制谱器」
+   直接打开本页并把谱子填好。
+
+   为什么走 importJsonText 而不再写一套解析：那条路径已经有格式校验、文件头选项
+   重建（琴型/调号/读谱方向）和重绘，复制一份必然漂移。
+
+   ⚠️ **不能**像别处那样把启动代码放在 `init();` 之后：extract_kernel.js 的补丁 P1
+      要求源码以 `init();` 结尾，放后面产物链第一步就报错。所以这里是
+      「函数定义 + 在 init() 内部末尾调用」。
+   ⚠️ fetch 跨端口取谱依赖 OMR 的 CORS 白名单（本机任意端口放行），
+      对方没放行时会走下面的失败提示，不会静默卡住。 */
+async function tryDeepLinkImport(){
+  let raw = '';
+  try{ raw = new URLSearchParams(location.search).get('json') || ''; }
+  catch(e){ return; }
+  if(!raw) return;
+
+  /* 先把参数从地址栏摘掉：刷新时不该再导一次，也不该留着一个会让别人重放的 URL。
+     用 replaceState 不动历史记录。注意只在独立页面用 —— SPA 路由下动 URL 会干扰路由器。 */
+  try{
+    const qs = new URLSearchParams(location.search);
+    qs.delete('json');
+    const rest = qs.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+  }catch(e){}
+
+  /* ⚠️ 判「有没有真草稿」必须看 localStorage，而且要用**开机快照** ——
+     内核启动本来就会载入示例谱（用 #src 判会误报），而草稿在恢复后就被清掉了
+     （用实时读取则永远读不到）。详见 DRAFT_KEY 旁边的 HAD_DRAFT_AT_BOOT。 */
+  const hadDraft = HAD_DRAFT_AT_BOOT;
+
+  /* 冲突处理：先把当前谱自动导出成「曲名-备份.json」，再放新的进来（用户 2026-12-08 要求）。
+     触发条件放宽到「有草稿 **或** 本次会话改过」—— 后者覆盖"改了但还没到自动保存的点"。 */
+  let backupName = '';
+  if(hadDraft || ST.dirty){
+    backupName = backupBeforeImport();
+    /* 给浏览器一拍去启动下载。同一轮里紧接着改 DOM，有些浏览器会把下载吞掉。 */
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  try{
+    const r = await fetch(raw, { cache: 'no-store', credentials: 'omit' });
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    const txt = await r.text();
+    /* 谱面 JSON 正常只有几十 KB；给一个上限，避免有人拿超大文件把标签页卡死 */
+    if(txt.length > 2 * 1024 * 1024) throw new Error('文件过大（超过 2MB）');
+    importJsonText(txt, 'OMR 识别结果');
+    /* 覆盖了旧内容：说清楚"旧的那份去哪了"，别让用户以为丢了 */
+    if(backupName){
+      jsonNote('已从 OMR 导入。原谱已自动导出为「' + backupName +
+        '」；若没看到下载，说明浏览器拦了自动下载，请手动点「导出 json」。', false);
+    }else if(hadDraft){
+      jsonNote('已从 OMR 导入。注意：原来自动保存的草稿已被本次导入覆盖。', false);
+    }
+  }catch(e){
+    const fold = document.getElementById('foldJson');
+    if(fold) fold.open = true;               // 失败提示在导入面板里，不展开就看不见
+    jsonNote('自动导入失败：' + e.message + '（可手动点「JSON 导入」）', true);
+  }
 }
 
 /* 导出格式弹窗的开合。焦点先落到第一个选项，键盘用户 Tab / Enter 就能走完整个流程。 */
@@ -5054,6 +5324,10 @@ function init(){
   $('btnPlay').addEventListener('click', play);
   $('btnStop').addEventListener('click', stopPlayback);
   $('btnReset').addEventListener('click', () => resetProgress(true));
+  /* 播放音量：图标=静音/恢复，滑块 0–100（平方曲线映射，见 volGain 的说明） */
+  volLoad(); volSyncUI();
+  $('volIn').addEventListener('input', e => volSet(parseInt(e.target.value, 10), true));
+  $('btnVol').addEventListener('click', volToggle);
   /* 速度（BPM）：change 走「夹到 20~300 后落定」，input 只在值已经合法时才动手
      —— 详见 onBpmInput 的说明（打字中途不抢）。 */
   $('bpmIn').addEventListener('input',  onBpmInput);
@@ -5072,7 +5346,9 @@ function init(){
   document.addEventListener('keydown', e => {
     if(e.key === 'Escape' && !$('expMask').hidden) closeExportDlg();
   });
-  $('btnJson').addEventListener('click', exportJson);
+  /* ⚠️ 必须包一层匿名函数调用：exportJson 现在有 nameSuffix 参数，
+     直接传函数引用会把 MouseEvent 当成后缀 → 文件名变成「曲名[object PointerEvent].json」 */
+  $('btnJson').addEventListener('click', () => exportJson());
   $('btnPrint').addEventListener('click', printScore);
 
   $('keySel').addEventListener('change', e => {
@@ -5229,7 +5505,174 @@ function init(){
      ⚠️ 必须写在 init() **内部**：`extract_kernel.js` 有个补丁 P1 要求源码**以 `init();` 结尾**
         （它要把这个调用从提取出的模块里移走）。把这行放到 init() 后面，产物链第一步会直接报错。 */
   kalMarkSaved();
+
+  /* OMR 深链导入放**最后**：此时简谱框、草稿恢复、guardRebuild/draw 都已就绪。
+     函数本身定义在外面（见 tryDeepLinkImport），这样文件仍以 `init();` 结尾。 */
+  tryDeepLinkImport();
 }
+
+/* =====================================================================
+   侧栏：拖动调宽 / 收起成竖排 rail（2026-11-23）
+   ---------------------------------------------------------------------
+   三条交互：
+     ① 拖右边缘的 gutter 改宽度（260–680px，超出夹紧）
+     ② 双击 gutter 收起；点 rail 里的项展开并跳到对应分组
+     ③ 宽度与收起状态存 localStorage —— 这是「工作环境偏好」，刷新后该还在
+
+   ⚠️ 改宽度**只动 CSS 变量 --left-w，不重绘谱面**：
+      纸宽是固定的（17 键 670 / 21 键 703），容器变宽只是让谱面重新居中
+      （#svgHost 的 margin:auto 负责）。想「收拾起后谱面变大」是另一件事，
+      要改 CW() 重排列宽，会牵连打印分页，这里刻意没做。
+
+   ⚠️ 这段必须放在 init(); **之前**：extract_kernel.js 的补丁 P1 要求源码以
+      `init();` 结尾，把它放到后面会让产物链第一步直接报错。
+   ===================================================================== */
+(function initLeftPanel(){
+  const panel = $('leftPanel'), gutter = $('leftGutter'), rail = $('leftRail');
+  if(!panel || !gutter || !rail) return;
+  const W_KEY = 'kalimba.leftW', C_KEY = 'kalimba.leftCollapsed';
+  const MIN_W = 260, MAX_W = 680;
+  /* ★ 2026-11-23：「一路往左拖」要能直接收起。
+     原来拖到 MIN_W 就夹住了，用户会觉得"划不动了、收不起来"。
+     现在两处兜住：
+       · 拖动中越界超过 COLLAPSE_OVER → 立刻收起（边拖边收，有手感）
+       · 松手时宽度还贴在最小值附近（SNAP_COLLAPSE 内）→ 也收起（拖到底松手就收） */
+  const COLLAPSE_OVER = 60, SNAP_COLLAPSE = 24;
+
+  const readNum = (k, d) => { try{ const v = parseInt(localStorage.getItem(k), 10); return isFinite(v) ? v : d; } catch(e){ return d; } };
+  const save = (k, v) => { try{ localStorage.setItem(k, String(v)); } catch(e){} };
+
+  /* 恢复上次宽度。越界的值当没有 —— 换过缩放的屏幕上可能存着 79 这种废值 */
+  const savedW = readNum(W_KEY, 0);
+  if(savedW >= MIN_W && savedW <= MAX_W) document.documentElement.style.setProperty('--left-w', savedW + 'px');
+
+  /* 宽度一变，贴在滚动条左侧的播放进度条要重新贴边（它缓存了位置）。
+     syncProg(true) = force 重算；内核还没初始化时它可能抛，吞掉 */
+  function relayoutChrome(){
+    if(typeof syncProg === 'function'){ try{ syncProg(true); }catch(e){} }
+  }
+
+  function setCollapsed(on){
+    panel.classList.toggle('collapsed', on);
+    save(C_KEY, on ? 1 : 0);
+    relayoutChrome();
+  }
+
+  const btnExpand = $('btnLeftExpand');
+  /* ★ 2026-12-08：展开按钮固定展开到 EXPAND_W，不沿用上次拖出来的宽度。
+     理由：收起是为了让开谱面，再展开时想要的是一块「能舒服看谱」的宽度，
+     而不是某个早先随手拖出来的窄值（392 / 292 都会显得挤）。
+     ⚠️ 宽度几经调整：470（原定）→ 423（视觉偏宽，减 10%）→ **400**（用户 2026-12-08 定稿）。
+     语义是**固定值**：手动拖到 600 之后收起，再点 » 仍回到 EXPAND_W。
+     若哪天想要「至少 EXPAND_W」，把下面那行换成 Math.max(EXPAND_W, 当前宽度) 即可。 */
+  const EXPAND_W = 400;
+  if(btnExpand) btnExpand.addEventListener('click', () => {
+    document.documentElement.style.setProperty('--left-w', EXPAND_W + 'px');
+    save(W_KEY, EXPAND_W);
+    setCollapsed(false);
+  });
+  if(readNum(C_KEY, 0) === 1) setCollapsed(true);
+
+  /* rail 里的跳转项：先展开，再滚到分组。侧栏自己是 overflow:auto 容器，
+     scrollIntoView 会把侧栏滚到位（页面不动，因为主区通常已在视口内） */
+  rail.querySelectorAll('.railBtn').forEach(function(b){
+    b.addEventListener('click', function(){
+      const id = b.getAttribute('data-jump');
+      /* ★ 2026-12-08：跳转项与 » 按钮**统一用 EXPAND_W 展开**。
+         原来这里只调 setCollapsed(false)，宽度沿用上次拖出来的值 ——
+         于是点 » 是 400、点「琴型调号」却是 292，同一个收起条两种行为。 */
+      document.documentElement.style.setProperty('--left-w', EXPAND_W + 'px');
+      save(W_KEY, EXPAND_W);
+      setCollapsed(false);
+      const el = id ? document.getElementById(id) : null;
+      if(el && el.scrollIntoView) el.scrollIntoView({ block:'start', behavior:'smooth' });
+    });
+  });
+
+  /* 拖动：pointer capture 保证指针移出 gutter（拖到左边）也不丢事件 */
+  /* fromCollapsed：这一趟拖动是不是从「收起态」起的步。
+     收起时只有 56px，不能按 startW 直接算 —— 内容区最小要 260，边拖边算会把内容挤成一团。
+     所以先积累 PULL_OUT 的位移，够了才真正展开，之后按常规拖动继续跟手。 */
+  const PULL_OUT = 36;
+  /* pulledOut：这一趟是不是「从收起态拉出来的」。
+     拉出来之后**不能**再套 SNAP（贴最小值就收起）那条规则 ——
+     用户刚把侧栏拽出来，一松手却因为宽度接近最小值又被吸回去，等于白拖。 */
+  let dragging = false, fromCollapsed = false, pulledOut = false, startX = 0, startW = 0, rafId = 0, pendingW = 0;
+  function applyWidth(w){
+    pendingW = w;
+    if(rafId) return;                       // 一帧只写一次变量，别在 pointermove 里反复触发重排
+    rafId = requestAnimationFrame(function(){
+      rafId = 0;
+      document.documentElement.style.setProperty('--left-w', pendingW + 'px');
+    });
+  }
+  gutter.addEventListener('pointerdown', function(e){
+    /* 收起态也能抓 —— 这是「拉出来」的唯一鼠标入口（收起后 rail 上只有 » 按钮） */
+    fromCollapsed = panel.classList.contains('collapsed');
+    dragging = true;
+    startX = e.clientX;
+    startW = panel.getBoundingClientRect().width;   // 收起时就是 56
+    try{ gutter.setPointerCapture(e.pointerId); }catch(err){}
+    document.body.classList.add('col-resizing');
+    e.preventDefault();
+  });
+  gutter.addEventListener('pointermove', function(e){
+    if(!dragging) return;
+
+    if(fromCollapsed){
+      const dx = e.clientX - startX;
+      if(dx <= PULL_OUT) return;                    // 还没拖够，保持 56px 不动（防误触）
+      fromCollapsed = false;
+      pulledOut = true;
+      /* 先同步把宽度写成最小值，再摘掉 collapsed：
+         反过来会让上次记住的宽度（比如 292）先套上去，闪一帧再变窄，看着像"抽了一下"。 */
+      document.documentElement.style.setProperty('--left-w', MIN_W + 'px');
+      setCollapsed(false);
+      startW = MIN_W;
+      startX = e.clientX;
+      applyWidth(Math.min(MAX_W, MIN_W + (dx - PULL_OUT)));
+      return;
+    }
+
+    const raw = Math.round(startW + (e.clientX - startX));
+    /* 越过最小宽度还继续往左拖 → 视为「划走」，直接收起。
+       先结束拖动状态再收起，不主动收尾会留下一个永远结束不掉的 drag
+       （body 上的 col-resizing 也撤不掉）。 */
+    if(raw < MIN_W - COLLAPSE_OVER){
+      dragging = false;
+      if(rafId){ cancelAnimationFrame(rafId); rafId = 0; }
+      try{ gutter.releasePointerCapture(e.pointerId); } catch(err){}
+      document.body.classList.remove('col-resizing');
+      setCollapsed(true);
+      return;
+    }
+    applyWidth(Math.max(MIN_W, Math.min(MAX_W, raw)));
+  });
+  function endDrag(){
+    if(!dragging) return;
+    dragging = false;
+    const wasPull = pulledOut;
+    pulledOut = false;
+    fromCollapsed = false;
+    document.body.classList.remove('col-resizing');
+    if(rafId){
+      cancelAnimationFrame(rafId); rafId = 0;
+      document.documentElement.style.setProperty('--left-w', pendingW + 'px');
+    }
+    /* 从收起态起手、但没拖过阈值 ⇒ 还是收着的，什么都不用改 */
+    if(panel.classList.contains('collapsed')) return;
+    const w = Math.round(panel.getBoundingClientRect().width);
+    /* 拖到贴着最小值就松手 → 也算「想收起」，别让用户卡在一个 260px 的窄条上。
+       ⚠️ 但「从收起态拉出来」的那趟除外：刚拽出来就被吸回去等于白拖（见 pulledOut 的说明）。 */
+    if(!wasPull && w <= MIN_W + SNAP_COLLAPSE){ setCollapsed(true); return; }
+    save(W_KEY, w);
+    relayoutChrome();
+  }
+  gutter.addEventListener('pointerup', endDrag);
+  gutter.addEventListener('pointercancel', endDrag);
+  gutter.addEventListener('dblclick', function(){ setCollapsed(true); });
+})();
+
 /* ★ P1：顶层 `init();` 已移出本模块（见离线产物末尾的显式 init() 调用）。
    否则任何 import 到本模块的代码（例如只用 renderer 的调用方）都会在加载时就去摸工作台 DOM。 */
 
