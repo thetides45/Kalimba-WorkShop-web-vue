@@ -17,6 +17,24 @@
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
+
+/* ---------- 全站滚动条：细、去箭头、低对比（2026-11-09） ----------
+   Windows 上浏览器默认滚动条是「▲ + 滑块 + ▼」三段，视觉很重 ——
+   个人主页那页它正好与分类页签同高，看起来像贴着「全部/曲谱分享/翻弹」长出来的一条。
+   ⚠️ **页面删不掉滚动条**（它属于浏览器 UI，不在 DOM 里），只能改样式。
+   ⚠️ 也**不用 `display:none` 全隐藏**：个人主页/广场都是长页面，藏了就没有位置指示，
+      用户不知道还能滚多远（能用滚轮 ≠ 知道还有内容）。
+   ⚠️ 只用 `::-webkit-scrollbar` 伪元素，**不写标准的 `scrollbar-width/color`**：
+      Chrome/Edge 里一旦设了标准属性会切到另一条绘制路径，`::-webkit-scrollbar-button`
+      随之失效 ⇒ 箭头又冒出来。Firefox 那边保持默认（它本来就没有箭头，且很窄）。 */
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(93,68,50,.20);border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:rgba(93,68,50,.36)}
+::-webkit-scrollbar-thumb:active{background:rgba(93,68,50,.50)}
+::-webkit-scrollbar-button{display:none}          /* ← 去掉 ▲▼ 两个箭头 */
+::-webkit-scrollbar-corner{background:transparent}
+
 body{font-family:var(--sans);color:var(--ink);background:var(--surface);min-height:100vh;font-size:14px}
 button{font-family:inherit;border:none;background:none;cursor:pointer;color:inherit;font-size:inherit}
 input,textarea,select{font-family:inherit;font-size:inherit;color:inherit}

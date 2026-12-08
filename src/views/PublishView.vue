@@ -2,11 +2,16 @@
 /* 发布 / 编辑谱帖 —— 对应 V3 `web/publish.html`
    同一页承担「新建」与「编辑」：带 /publish/:id 就是编辑态（提交走 PUT /api/posts/{id}）。
 
-   ⚠️ 保留的已知缺陷（与 V3 行为一致，见 `缺口与待办.md` B15）：
-     「从制谱工作台一键带入」调的是 `api.files.upload(null, 'score')` —— mock 时代表示
-     「取本地草稿」，但真实接口层会把 null 当文件塞进 FormData，后端按 5002 拒绝，
-     于是**每次带草稿进本页都会弹一次「上传失败」**。此处不做静默修复，
-     以免与原版行为产生偏差（要修的话：从 localStorage.kc_draft 生成 Blob 再上传）。 */
+   ⚠️ 「从制谱工作台一键带入」**整体不可用，而且是缺口不是 bug**（2026-11-11 核实，见 B15）：
+     · `loadDraft()` 读 `localStorage.kc_draft`，但**全仓库没有任何地方写这个键**
+       （制谱器存的是 `kalimba_tab_draft_v1`，那是它自己的草稿恢复）⇒ 读不到直接 return，
+       下面那行 `api.files.upload(null, 'score')` **永远执行不到**；
+     · 那行本身确实是错的（`null` 会被 FormData 当成文件，后端按 5002 拒绝），
+       但既然跑不到，它**不会**造成「每次弹上传失败」——原注释那句是照着 V3 代码推演出来的；
+     · 内核也没有指向本页的入口（`composer.html` 外壳只有「← 回拇指琴谷」）。
+   要恢复得做成新功能：制谱器加「带入发布」→ 写草稿（两边键名统一）→ 本页读取并用
+   `new File([json], 'xxx.kalimba.json')` 上传。
+   当前替代路径：制谱器导出 .json，回到本页手动选文件上传（功能等价，只多两次点击）。 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api } from '@/api'
@@ -51,7 +56,8 @@ function addBlock(type) {
   const b = { _k: nextKey(), type }
   if (type === 'text') b.text = ''
   if (type === 'image') { b.url = ''; b.caption = '' }
-  /* 乐谱块以「页面上传的那份」为准；也允许先插块后传谱（提交前会再校验一次）。 */
+  /* 乐谱块预览用的附件 id；提交时以 buildBody 里「当前上传的那份」为准（块内的值不可靠，
+     见 buildBody 的 ★ 说明）。所以这里为空也不影响最终能不能发布。 */
   if (type === 'score') b.fileId = scoreFile.value ? String(scoreFile.value.fileId) : ''
   blocks.value.push(b)
 }
@@ -309,12 +315,24 @@ function contentFromBlocks() {
 /** 组装请求体 —— 「发布」与「存草稿」共用，避免两处字段各自漂移。 */
 function buildBody() {
   const hasBlocks = blocks.value.length > 0
+  const scoreId = scoreFile.value ? String(scoreFile.value.fileId) : ''
   return {
     title: title.value.trim(),
     /* 有块时 content 自动生成；一个文字块都没有就退回标题，保证非空（后端必填）。 */
     content: hasBlocks ? (contentFromBlocks() || title.value.trim()) : content.value.trim(),
-    /* ⚠️ 剥掉纯前端的 `_k`。空 url 的图片块、没 fileId 的乐谱块在 prepare() 里已经拦下了。 */
-    blocks: hasBlocks ? blocks.value.map((b) => { const { _k, ...rest } = b; return rest }) : [],
+    /* ⚠️ 剥掉纯前端的 `_k`。空 url 的图片块、没 fileId 的乐谱块在 prepare() 里已经拦下了。
+       ★ 2026-12-01：乐谱块的 fileId **以当前上传的那份为唯一真源**，不沿用块里的快照。
+         原因：addBlock 插入时会把「那一刻」的 scoreFile 快照进 b.fileId（没上传就是空串），
+         而 onScorePick 上传成功后**不回填**已有块 ⇒「先插乐谱块、后上传谱面」时块里是空串，
+         后端 fileId 校验直接 400。用户看到的现象是「块放中间发不出去、挪到末尾才行」——
+         其实挪到末尾多半是重新插了一次，位置从来不是原因。 */
+    blocks: hasBlocks
+      ? blocks.value.map((b) => {
+        const { _k, ...rest } = b
+        if (rest.type === 'score') rest.fileId = scoreId
+        return rest
+      })
+      : [],
     tagIds: picked.value.slice(),
     coverUrl: coverFile.value ? coverFile.value.url : '',
     scoreFileId: scoreFile.value ? scoreFile.value.fileId : null

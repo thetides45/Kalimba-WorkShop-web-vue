@@ -146,8 +146,14 @@ const kindChip = computed(() => {
   return (post.value && post.value.scoreFile && post.value.scoreFile.fileId) ? '乐谱' : '图文'
 })
 
-const subParts = computed(() => {
-  const m = (score.value && score.value.meta) || {}
+/* ★ 2026-12-01：正文里有乐谱块时，顶部那套「一帖一谱」的区域不再渲染。
+   原来两条路径并存 —— 顶部用 post.scoreFile 画一遍、正文 ScoreBlock 用 block.fileId 又画一遍，
+   于是 259 号帖子看起来有「两个谱面」。改后谱面只跟着块走，位置由作者在编辑器里决定。 */
+const hasScoreBlock = computed(() =>
+  Array.isArray(post.value && post.value.blocks) && post.value.blocks.some((b) => b.type === 'score')
+)
+
+const subParts = computed(() => {  const m = (score.value && score.value.meta) || {}
   const arr = []
   if (m.kalimbaType) arr.push(m.kalimbaType + '键')
   if (m.key) arr.push(m.key + '调')
@@ -225,22 +231,129 @@ async function removePost() {
 }
 
 /* ---------------- 互动 ---------------- */
+
+/* ★ 2026-11-10 点赞改为**乐观更新**：点下去立刻变，不等接口。
+   三条约束，缺一条就会出错：
+   1. 失败必须**回滚**（快照 → 恢复）—— 不能把「请求失败」显示成「已点赞」；
+   2. 成功必须用**服务端返回的 likeCount 覆盖**本地 ±1 —— 并发（两个标签页、
+      或别人也在点）时本地自增算出来的是假数字；
+   3. 请求进行中挡住重复点击 —— 连点会发出两次相反请求，后到的那个决定最终状态，
+      而用户看到的顺序未必和后端执行顺序一致。
+   这三条合起来才是「以服务端响应为准」，只做第 1 条只是「乐观」，不是「一致」。 */
+const likeBusy = ref(false)
 async function like() {
   if (!requireLogin('/post/' + postId.value)) return
+  if (likeBusy.value) return
   const on = !post.value.isLiked
-  const r = await api.posts.like(post.value.id, on)
-  if (!handleRes(r)) return
+  const snapshot = { liked: post.value.isLiked, count: post.value.likeCount || 0 }
+
+  likeBusy.value = true
+  /* 先动 UI */
   post.value.isLiked = on
-  post.value.likeCount += on ? 1 : -1
-  ui.toast(on ? '已点赞' : '已取消点赞')
+  post.value.likeCount = Math.max(0, snapshot.count + (on ? 1 : -1))
+  try {
+    const r = await api.posts.like(post.value.id, on)
+    if (!handleRes(r)) {
+      /* 回滚到点击前的状态 */
+      post.value.isLiked = snapshot.liked
+      post.value.likeCount = snapshot.count
+      return
+    }
+    const d = r.data || {}
+    if (d.liked != null) post.value.isLiked = !!d.liked
+    if (typeof d.likeCount === 'number') post.value.likeCount = d.likeCount
+    ui.toast(on ? '已点赞' : '已取消点赞')
+  } finally {
+    likeBusy.value = false
+  }
 }
+/* ---------- 收藏夹多选弹层（2026-11-10） ----------
+   点收藏 → 打开弹层；已收藏时打开的是“管理收藏夹”，勾选状态由后端 contains 给。
+   提交走 PUT /favorite 全量设置；全部取消勾选 = 取消收藏。
+   ⚠️ 与 lockFavorite() 的区别：那个是「权限不够，用收藏来解锁乐谱」的快捷动作，
+      走默认收藏夹即可，不做选择（弹层会打断解锁流程）。 */
+const favDlg = ref(false)
+const favFolders = ref([])
+const favSelected = ref([])
+const favBusy = ref(false)
+const favNewName = ref('')
+const favCreating = ref(false)
+
+const favFolderCount = computed(() => {
+  const p = post.value
+  if (!p) return 0
+  if (Array.isArray(p.favoriteFolderIds) && p.favoriteFolderIds.length) return p.favoriteFolderIds.length
+  return Number(p.favoriteFolderCount || 0)
+})
+
+function favChecked(folderId) {
+  return favSelected.value.includes(String(folderId))
+}
+
+function toggleFavFolder(folderId) {
+  const id = String(folderId)
+  const i = favSelected.value.indexOf(id)
+  if (i >= 0) favSelected.value.splice(i, 1)
+  else favSelected.value.push(id)
+}
+
 async function favorite() {
   if (!requireLogin('/post/' + postId.value)) return
-  const on = !post.value.isFavorited
-  const r = await api.posts.favorite(post.value.id, on)
-  if (!handleRes(r)) return
-  post.value.isFavorited = on
-  ui.toast(on ? '已加入收藏夹' : '已取消收藏')
+
+  const r = await api.favoriteFolders.list(post.value.id)
+  if (!handleRes(r, '收藏夹加载失败')) return
+  favFolders.value = r.data || []
+  favSelected.value = favFolders.value
+    .filter((f) => !!f.contains)
+    .map((f) => String(f.id))
+  favNewName.value = ''
+  favDlg.value = true
+}
+
+/** 保存勾选结果：空集合 = 取消收藏；否则全量设置。 */
+async function saveFavorite() {
+  if (favBusy.value) return
+  favBusy.value = true
+  const ids = favSelected.value.slice()
+  const r = ids.length
+    ? await api.posts.setFavoriteFolders(post.value.id, ids)
+    : await api.posts.favorite(post.value.id, false)
+  favBusy.value = false
+  if (!handleRes(r, '收藏失败')) return
+
+  const d = r.data || {}
+  post.value.isFavorited = ids.length > 0
+  post.value.favoriteFolderIds = Array.isArray(d.folderIds) ? d.folderIds.map(String) : ids
+  post.value.favoriteFolderCount = post.value.favoriteFolderIds.length
+  favDlg.value = false
+  if (!ids.length) ui.toast('已取消收藏')
+  else if (ids.length === 1) {
+    const f = favFolders.value.find((x) => String(x.id) === ids[0])
+    ui.toast(f ? '已收藏到「' + f.name + '」' : '已收藏')
+  } else {
+    ui.toast('已收藏到 ' + ids.length + ' 个收藏夹')
+  }
+}
+
+/** 左侧「取消收藏」：清空勾选后走同一条保存路径（与「全部取消勾选再保存」完全等价，
+    这样就不用为「取消收藏」单独维护一条接口调用分支）。 */
+async function unfavoriteAll() {
+  if (favBusy.value) return
+  favSelected.value = []
+  await saveFavorite()
+}
+
+/** 弹层里直接新建一个夹子并勾选（不用先去个人主页建），随后一起保存。 */async function createAndSave() {
+  const name = favNewName.value.trim()
+  if (!name) { ui.toast('请输入收藏夹名称'); return }
+  if (name.length > 20) { ui.toast('最多 20 个字'); return }
+  favCreating.value = true
+  const c = await api.favoriteFolders.create(name, 'private')
+  favCreating.value = false
+  if (!handleRes(c, '创建失败')) return
+  favFolders.value.push(c.data)
+  favSelected.value.push(String(c.data.id))
+  favNewName.value = ''
 }
 async function lockFollow() {
   const r = await api.users.follow(post.value.author.id, true)
@@ -372,8 +485,9 @@ watch(postId, () => {
           <span v-for="t in post.tags" :key="t.id" class="chip">{{ t.name }}</span>
         </div>
 
-        <!-- ① 可下载 / 有本地演示谱面 → 内嵌内核预览（复用制谱内核，见 ScorePreview.vue） -->
-        <div v-if="score" class="score-paper">
+        <!-- ① 可下载 / 有本地演示谱面 → 内嵌内核预览（复用制谱内核，见 ScorePreview.vue）
+             ★ 2026-12-01：正文里有乐谱块时这块不渲染，交给 ScoreBlock —— 否则会画两遍。 -->
+        <div v-if="score && !hasScoreBlock" class="score-paper">
           <div class="p-title">《{{ scoreTitle }}》</div>
           <div class="p-sub">{{ subParts.join(' · ') }}</div>
 
@@ -392,8 +506,10 @@ watch(postId, () => {
           </div>
         </div>
 
-        <!-- ② 有附件但**看不了** → 锁定态（原因用后端的 viewReason，解锁动作由后端指定） -->
-        <div v-else-if="hasScore" class="score-lock">
+        <!-- ② 有附件但**看不了** → 锁定态（原因用后端的 viewReason，解锁动作由后端指定）
+             ★ 2026-12-01：与上面同一条条件 —— 正文有乐谱块时这块整体让位，
+                否则「锁」的判断写在顶部、谱面画在正文，会同时出现一张空壳锁定卡和一个可用谱面。 -->
+        <div v-else-if="hasScore && !hasScoreBlock" class="score-lock">
           <div class="lk-t">{{ loggedIn ? '该乐谱暂不可查看' : '登录后可查看与试听这份乐谱' }}</div>
           <div class="lk-d">{{ lock.desc }}</div>
           <div class="lk-a">
@@ -427,7 +543,11 @@ watch(postId, () => {
             <span v-html="ICONS.like"></span> <span class="cnt-n">{{ post.likeCount }}</span> 点赞
           </button>
           <button class="btn ghost" :class="{ 'fav-on': post.isFavorited }" id="fav-btn" type="button" @click="favorite">
-            <span v-html="ICONS.star"></span> <span>{{ post.isFavorited ? '已收藏' : '收藏' }}</span>
+            <!-- 图标随状态切换（2026-11-09）：未收藏 = 空心描边星，已收藏 = 实心星。
+                 两个图标都是 17px，切换时不会跳尺寸。 -->
+            <span v-html="post.isFavorited ? ICONS.starFilled : ICONS.star"></span>
+            <span>{{ post.isFavorited ? '已收藏' : '收藏' }}</span>
+            <span v-if="post.isFavorited && favFolderCount > 1" class="cnt-n">{{ favFolderCount }}</span>
           </button>
           <button class="btn ghost" id="go-cmt" type="button" @click="goComments">
             评论 <span class="cnt-n">{{ post.commentCount }}</span>
@@ -487,10 +607,219 @@ watch(postId, () => {
         </section>
       </template>
     </div>
+
+    <!-- 收藏夹多选（2026-11-10）：一帖可进多个夹；全部取消勾选 = 取消收藏 -->
+    <div v-if="favDlg" class="overlay show" @click.self="favDlg = false">
+      <div class="modal fav-modal" role="dialog" aria-label="选择收藏夹">
+        <!-- 标题行：左对齐 + 右侧「已选 N」。
+             这是选择型弹层（不是表单），标题居中反而会让列表看起来没归属；
+             已选数量放右上角，比在标题下加一行说明更省高度。 -->
+        <div class="fav-head">
+          <span class="fav-h">收藏到</span>
+          <span v-if="favSelected.length" class="fav-count">已选 {{ favSelected.length }}</span>
+        </div>
+
+        <div class="fav-list">
+          <label
+            v-for="f in favFolders"
+            :key="f.id"
+            class="fav-item"
+            :class="{ on: favChecked(f.id) }"
+          >
+            <input
+              type="checkbox"
+              :checked="favChecked(f.id)"
+              :disabled="favBusy"
+              @change="toggleFavFolder(f.id)"
+            >
+            <span class="fav-nm">{{ f.name }}</span>
+            <span v-if="f.isDefault" class="fav-default">默认</span>
+          </label>
+          <div v-if="!favFolders.length" class="fav-empty">还没有收藏夹，直接新建一个吧</div>
+        </div>
+
+        <!-- 新建区：与列表用一条分隔线划开（两者是不同层级的动作） -->
+        <div class="fav-new">
+          <input v-model="favNewName" maxlength="20" placeholder="新建收藏夹并勾选" @keyup.enter="createAndSave">
+          <button class="btn ghost" type="button" :disabled="favCreating" @click="createAndSave">
+            {{ favCreating ? '创建中…' : '新建' }}
+          </button>
+        </div>
+
+        <!-- 底部：破坏性动作单独放左侧，与会「保存」的按钮群拉开距离。
+             原来「取消收藏」是深棕主按钮、紧贴在「取消」右边 —— 两个都叫「取消」，
+             一个关闭、一个删收藏，误点代价还不一样。 -->
+        <div class="fav-actions">
+          <button
+            v-if="post.isFavorited"
+            class="fav-unfav"
+            type="button"
+            :disabled="favBusy"
+            @click="unfavoriteAll"
+          >取消收藏</button>
+          <div class="fav-actions-r">
+            <button class="btn ghost" type="button" :disabled="favBusy" @click="favDlg = false">取消</button>
+            <button class="btn primary" type="button" :disabled="favBusy || !favSelected.length" @click="saveFavorite">
+              {{ favBusy ? '保存中…' : '完成' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </main>
 </template>
 
 <style scoped>
+/* ---------- 收藏夹选择弹层（2026-11-09，2026-11-10 重排） ----------
+   ⚠️ 不要再依赖 `.m-h` / `.m-btns`：那两个类只在 UserView 的 scoped 样式里定义过，
+      在本组件里是**空类名** —— 之前标题没有层级、两个按钮只是天然挤在左边，
+      正是「组件间分布不合理」的根源。这里改成自带前缀的类名，不再跨组件借类。 */
+.fav-modal {
+  width: 420px;
+}
+
+/* 标题行：左对齐 + 右上角已选数。选择型弹层不居中 —— 居中会让下面的列表看起来没有归属。 */
+.fav-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.fav-h {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--wood-deep);
+}
+.fav-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 列表：负边距 + 等量内边距，让 hover 底色比文字宽一圈，
+   同时复选框竖线与标题左边缘对齐（原来整体内缩 12px，和标题错开一条线）。 */
+.fav-list {
+  max-height: 244px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 0 -12px;
+  padding: 0 12px;
+}
+
+.fav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* 负边距 + 加宽：让复选框竖线对齐标题「收藏到」，而不是整体缩进 12px；
+     底色则向两侧各外扩 12px，看起来仍比文字宽一圈。 */
+  margin: 0 -12px;
+  width: calc(100% + 24px);
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.fav-item:hover,
+.fav-item.on {
+  background: var(--wood-tint);
+}
+.fav-item input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--wood);
+}
+.fav-item:has(input:disabled) {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* 名称最多占满，徽标紧随其后。
+   原来 `.fav-nm { flex: 1 }` 会把「默认」顶到最右边，一行里出现两个视觉重心，
+   眼睛要在左右两端来回跳。 */
+.fav-nm {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fav-default {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--wood-tint);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.fav-empty {
+  padding: 14px 12px;
+  font-size: 13px;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+/* 新建区：分隔线划开「已有夹」与「新建」，输入框与按钮等高 */
+.fav-new {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.fav-new input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  background: var(--paper);
+  border: 1px solid var(--paper-line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.fav-new .btn {
+  flex: none;
+  height: 38px;
+  padding: 0 16px;
+}
+
+/* 底部：左「取消收藏」（破坏性，纯文字）、右「取消 + 完成」，两端对齐。
+   破坏性动作必须和确认按钮分开，且不能用主按钮样式 —— 主按钮意味着「推荐点这个」。 */
+.fav-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.fav-actions-r {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+.fav-unfav {
+  padding: 6px 0;
+  background: none;
+  border: 0;
+  font-size: 13px;
+  color: var(--coral-deep);
+  cursor: pointer;
+}
+.fav-unfav:hover {
+  text-decoration: underline;
+}
+.fav-unfav:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
 /* 乐谱区不再是「自绘谱面的米色纸张」，而是**内嵌内核预览**的承载位：
    把 .score-paper 的纸张底 / 边框 / 阴影剥掉，只留标题与副标题的排版。
    ⚠️ 保留类名是因为 .p-title / .p-sub 的样式写在 v3.css 的 `.score-paper .p-title` 下；
