@@ -330,11 +330,16 @@ export const MockAPI = {
       if (!body.content || !body.content.trim()) return Promise.resolve({ code: 400, message: '正文不能为空', data: null })
       return MockAPI._ok({ postId: String(9000 + DB.posts.length + 1) })
     },
+    /* ★ 2026-11-10 与后端同语义：点赞是「设状态」，不是「加一次」。
+       重复调用不再把计数刷高（原来无条件 += 1，连点两下数字就多了）。
+       响应字段也对齐真后端 { liked, likeCount } —— 否则详情页的乐观更新
+       在 mock 模式下拿不到 liked，只能退回用本地猜测值。 */
     like(id, on) {
       const p = DB.posts.find((x) => x.id === id)
+      const was = !!State.liked[id]
       State.liked[id] = on
-      if (p) p.likeCount += on ? 1 : -1
-      return MockAPI._ok({ likeCount: p ? p.likeCount : 0, isLiked: on })
+      if (p && was !== on) p.likeCount = Math.max(0, (p.likeCount || 0) + (on ? 1 : -1))
+      return MockAPI._ok({ liked: on, likeCount: p ? p.likeCount : 0 })
     },
     favorite(id, on) {
       State.favorited[id] = on

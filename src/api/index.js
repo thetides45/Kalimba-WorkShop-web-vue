@@ -85,6 +85,9 @@ function toListItem(p, all) {
     summary: p.content ? String(p.content).replace(/\s+/g, ' ').slice(0, 60) : '',
     cover: p.cover || '', tags: tagsOfIds(p.tagIds, all),
     hasScore: !!p.scoreFileId, viewCount: p.viewCount || 0, likeCount: p.likeCount || 0,
+    /* 2026-11-10：后端列表已批量带回 liked（一页一次 IN），前端不再需要逐条查状态。
+       `!!` 兜住 null —— 未登录时后端给 false，老接口可能没有这个字段。 */
+    liked: !!p.liked,
     commentCount: 0, author, createdAt: p.createdAt,
     /* ★ 2026-10-14：帖子状态 0 待审 / 1 正常 / 2 下架 / 3 草稿。
        卡片靠它给草稿打角标。注意列表里**只有自己的帖子**才会出现 0 和 3（后端 list 的口径）。 */
@@ -166,6 +169,8 @@ export const Real = {
       const q = new URLSearchParams()
       q.set('page', params.page || 1)
       q.set('size', params.size || 20)
+      /* folderId 缺省 = 全部；传了则只看该收藏夹（后端 `<if>` 拼条件） */
+      if (params.folderId) q.set('folderId', params.folderId)
       return http('GET', '/api/users/me/favorites?' + q.toString()).then((r) => {
         if (r.code !== 0) return r
         return allTags().then((all) => {
@@ -177,6 +182,89 @@ export const Real = {
           }))
         })
       })
+    },
+
+    /* 我赞过的（GET /api/users/me/likes?cursor=&size=）。
+       ★ 2026-11-10：**游标分页**，和 myFavorites 的页码分页不是一套形状 ——
+         没有 page、没有 total，只有 { items, nextCursor, hasMore }。
+       为什么不用页码：「我赞过的」是无限滚动，用户停留期间一旦有人取消点赞或新增点赞，
+         页码的 offset 就错位，后续页会重复或漏条。游标锚的是「上一条的位置」。
+       ⚠️ nextCursor 是后端给的不透明字符串，前端**原样带回**，不要解析、不要自己拼。 */
+    myLikes(params) {
+      params = params || {}
+      const q = new URLSearchParams()
+      q.set('size', params.size || 20)
+      if (params.cursor) q.set('cursor', params.cursor)
+      return http('GET', '/api/users/me/likes?' + q.toString()).then((r) => {
+        if (r.code !== 0) return r
+        return allTags().then((all) => {
+          const d = r.data || {}
+          const recs = d.items || []
+          return Promise.all(recs.map((p) => toListItem(p, all))).then((list) => ({
+            code: 0, message: 'ok',
+            data: { list, nextCursor: d.nextCursor || null, hasMore: !!d.hasMore }
+          }))
+        })
+      })
+    },
+
+    /* 别人的**公开**收藏夹（2026-11-10）。匿名也能调，所以不带 token 也能读。
+       ⚠️ 后端只返回 visibility='public' 的夹子，私密夹**连数量都不给** ——
+          所以「folders.length === 0」的正确解读是「TA 没有公开的收藏夹」，
+          而不是「TA 没有收藏夹」。文案不要写错。 */
+    publicFolders(userId) {
+      return http('GET', '/api/users/' + userId + '/favorite-folders').then((r) => {
+        if (r.code !== 0) return r
+        return { code: 0, message: 'ok', data: Array.isArray(r.data) ? r.data : [] }
+      })
+    },
+
+    /* 某个公开夹里的帖子。folderId **必填** —— 公开面没有「全部收藏」这种跨夹视图：
+       一帖可属多夹，合集要 DISTINCT，口径会跟本人看到的「全部」不一样，
+       所以前台是「先选夹子、再看内容」。 */
+    publicFavorites(userId, folderId, params) {
+      params = params || {}
+      const q = new URLSearchParams()
+      q.set('folderId', folderId)
+      q.set('page', params.page || 1)
+      q.set('size', params.size || 20)
+      return http('GET', '/api/users/' + userId + '/favorites?' + q.toString()).then((r) => {
+        if (r.code !== 0) return r
+        return allTags().then((all) => {
+          const d = r.data || {}
+          const recs = d.records || []
+          return Promise.all(recs.map((p) => toListItem(p, all))).then((list) => ({
+            code: 0, message: 'ok',
+            data: { list, total: d.total || list.length, page: d.page || 1, size: d.size || list.length }
+          }))
+        })
+      })
+    }
+  },
+
+  /* 收藏夹（2026-11-09）。全部是「我的」视角：/api/users/me/favorite-folders
+     ⚠️ 不要在这里加 userId 参数 —— 后端的可见性（public/private）目前**只对本人可见**，
+        "看别人的收藏夹"需要单独一条只读接口，混在一起极易误公开。 */
+  favoriteFolders: {
+    /* postId 可选：传了就让后端在每个夹上带 contains，弹层一次拿到勾选状态。
+       不传 = 个人主页的普通列表（含各夹可见帖数）。 */
+    list(postId) {
+      const q = postId ? ('?postId=' + encodeURIComponent(postId)) : ''
+      return http('GET', '/api/users/me/favorite-folders' + q).then((r) => {
+        if (r.code !== 0) return r
+        return { code: 0, message: 'ok', data: Array.isArray(r.data) ? r.data : [] }
+      })
+    },
+    create(name, visibility) {
+      return http('POST', '/api/users/me/favorite-folders', { name, visibility })
+    },
+    /** patch 只传要改的字段：{ name } 或 { visibility } 或两者 */
+    update(id, patch) {
+      return http('PUT', '/api/users/me/favorite-folders/' + id, patch)
+    },
+    /** 删夹子不删收藏：夹内的会被后端挪到「默认收藏夹」 */
+    remove(id) {
+      return http('DELETE', '/api/users/me/favorite-folders/' + id)
     }
   },
 
@@ -219,7 +307,11 @@ export const Real = {
             code: 0, message: 'ok', data: {
               id: String(p.id), title: p.title, content: p.content, tags: tagsOfIds(p.tagIds, a[0]),
               viewCount: p.viewCount || 0, likeCount: p.likeCount || 0, commentCount: 0,
-              isLiked: !!iv.isLiked, isFavorited: !!iv.isFavorited,
+              /* 2026-11-10：后端 /interaction 的字段是 liked / favorited（不是 isLiked / isFavorited）。
+                 这里做一次映射；同时带上 folderIds，详情页才能显示“已收藏 · N 个收藏夹”。 */
+              isLiked: !!iv.liked, isFavorited: !!iv.favorited,
+              favoriteFolderIds: Array.isArray(iv.folderIds) ? iv.folderIds.map(String) : [],
+              favoriteFolderCount: Number(iv.folderCount || 0),
               author: a[1], createdAt: p.createdAt,
               /* ★ 2026-10-14 补两个一直漏映射的字段：
                  · cover  —— 后端 post.cover 早就在存（列表卡也在用），但详情页从来没取过，
@@ -285,13 +377,29 @@ export const Real = {
         .then((r) => (r.code !== 0 ? r : { code: 0, message: 'ok', data: null }))
     },
     like(id, on) {
-      /* ⚠️ 点赞是**复数** /likes，收藏是**单数** /favorite —— 后端就这么设计的，别写反。 */
-      return http(on ? 'POST' : 'DELETE', '/api/posts/' + id + '/likes')
-        .then(() => ({ code: 0, message: 'ok', data: null }))
+      /* ★ 2026-11-10 改为 PUT/DELETE 单数 `/like`（原来是 POST/DELETE 复数 `/likes`）。
+         语义变了：点赞是「把状态设成已赞」，PUT 天然幂等 —— 重复请求、乐观更新的
+         补偿请求都不会报错、也不会把计数刷高。
+         响应体 `{ liked, likeCount }` **必须**带回去：前端做的是乐观更新，
+         先本地改 UI，再用这个真实计数校正（否则两个标签页同时点，数字就对不上了）。 */
+      return http(on ? 'PUT' : 'DELETE', '/api/posts/' + id + '/like')
+        .then((r) => (r.code !== 0 ? r : { code: 0, message: 'ok', data: r.data || null }))
     },
-    favorite(id, on) {
-      return http(on ? 'POST' : 'DELETE', '/api/posts/' + id + '/favorite')
-        .then(() => ({ code: 0, message: 'ok', data: null }))
+    favorite(id, on, folderId) {
+      /* 快捷收藏（2026-11-10 多夹后语义有变）：
+         · on=false → DELETE，取消收藏并清掉全部夹关系；
+         · on=true + folderId → POST，**追加**到该夹（不是移动）；
+         · on=true 不带 folderId → POST，未收藏则落默认夹，已收藏则幂等不动。 */
+      let url = '/api/posts/' + id + '/favorite'
+      if (on && folderId) url += '?folderId=' + encodeURIComponent(folderId)
+      return http(on ? 'POST' : 'DELETE', url)
+        .then((r) => (r.code !== 0 ? r : { code: 0, message: 'ok', data: r.data || null }))
+    },
+    /* 全量设置所属收藏夹（2026-11-10）：弹层勾选后一次提交，服务端做差量。
+       folderIds 非空；取消收藏走 favorite(id, false)。 */
+    setFavoriteFolders(id, folderIds) {
+      return http('PUT', '/api/posts/' + id + '/favorite', { folderIds })
+        .then((r) => (r.code !== 0 ? r : { code: 0, message: 'ok', data: r.data || null }))
     },
     comments(id) {
       return http('GET', '/api/posts/' + id + '/comments?page=1&size=50').then((r) => {
